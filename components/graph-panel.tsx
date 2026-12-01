@@ -7,6 +7,7 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardE
 import { analyzeExpression } from "@/lib/expression";
 import { gridInterval, sampleCurve, type Viewport } from "@/lib/plot";
 import { useWorkspace, type Equation } from "@/lib/workspace";
+import { GraphExportMenu } from "./graph-export-menu";
 import { Button } from "./ui/button";
 
 const DEFAULT_CAMERA = { x: 0, y: 0, zoom: 1 };
@@ -280,9 +281,11 @@ export function GraphPanel() {
   }
 
   const scale = pixelsPerUnit(dimensions.width, camera.zoom);
-  const visibleCount = useMemo(() => equations.filter((equation) =>
+  const visibleEquations = useMemo(() => equations.filter((equation) =>
     equation.visible && analyzeExpression(equation.source).kind === "ready",
-  ).length, [equations]);
+  ), [equations]);
+  const visibleCount = visibleEquations.length;
+  const graphReady = dimensions.width > 0 && dimensions.height > 0;
   const cursorX = cursor && scale ? camera.x + (cursor.x - dimensions.width / 2) / scale : undefined;
   const cursorY = cursor && scale ? camera.y - (cursor.y - dimensions.height / 2) / scale : undefined;
 
@@ -297,6 +300,7 @@ export function GraphPanel() {
           <Button size="icon" className="graph-tool" title="Zoom out" aria-label="Zoom out" onClick={() => zoomAt(0.8)} disabled={!dimensions.width || camera.zoom <= MIN_ZOOM}><Minus /></Button>
           <Button size="icon" className="graph-tool" title="Zoom in" aria-label="Zoom in" onClick={() => zoomAt(1.25)} disabled={!dimensions.width || camera.zoom >= MAX_ZOOM}><Plus /></Button>
           <Button size="icon" className="graph-tool reset-view" title="Reset view" aria-label="Reset view" onClick={() => updateCamera(() => DEFAULT_CAMERA)}><Focus /></Button>
+          <GraphExportMenu canvasRef={canvasRef} equations={visibleEquations} ready={graphReady} />
         </div>
       </div>
       <p id="graph-instructions" className="sr-only">Drag or use arrow keys to pan. Pinch, use the mouse wheel while focused, or press plus and minus to zoom. Press zero to reset the view.</p>
@@ -307,7 +311,7 @@ export function GraphPanel() {
             if (event.pointerType === "mouse") event.currentTarget.focus({ preventScroll: true });
           }}
           onPointerMove={handleCursor} onPointerLeave={() => setCursor(undefined)}>
-          {dimensions.width > 0 && dimensions.height > 0 && <GraphCanvas equations={equations} camera={camera} dimensions={dimensions} />}
+          {graphReady && <GraphCanvas equations={equations} camera={camera} dimensions={dimensions} />}
         </div>
         <div className="graph-footer">
           <span>Radians</span>
