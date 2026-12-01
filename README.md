@@ -1,5 +1,11 @@
 # GraphLab
 
+[![Node.js 22](https://img.shields.io/badge/Node.js-22-43853d?logo=nodedotjs&logoColor=white)](https://nodejs.org/)
+[![Next.js 16](https://img.shields.io/badge/Next.js-16-111827?logo=nextdotjs&logoColor=white)](https://nextjs.org/)
+[![React 19](https://img.shields.io/badge/React-19-087ea4?logo=react&logoColor=white)](https://react.dev/)
+[![TypeScript 5.9](https://img.shields.io/badge/TypeScript-5.9-3178c6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Next.js CI status](https://github.com/BasuGM/Interactive-Function-Grapher/actions/workflows/nextjs.yml/badge.svg?branch=main&event=push)](https://github.com/BasuGM/Interactive-Function-Grapher/actions/workflows/nextjs.yml?query=branch%3Amain)
+
 GraphLab plots real-valued functions of `x` on an interactive Cartesian graph. Edit several equations side by side, then move a parameter slider to see how its curve changes.
 
 ## Quickstart
