@@ -12,8 +12,18 @@ import { Button } from "./ui/button";
 const DEFAULT_CAMERA = { x: 0, y: 0, zoom: 1 };
 const MIN_ZOOM = 0.08;
 const MAX_ZOOM = 32;
+const STEP_ZOOM_DURATION = 180;
+const WHEEL_ZOOM_DURATION = 100;
 type Camera = typeof DEFAULT_CAMERA;
 type Dimensions = { width: number; height: number };
+type ZoomTransition = {
+  from: Camera;
+  toZoom: number;
+  anchor: { x: number; y: number };
+  width: number;
+  startTime: number;
+  duration: number;
+};
 
 function pixelsPerUnit(width: number, zoom: number) {
   return Math.min(56, width / 12) * zoom;
@@ -21,6 +31,11 @@ function pixelsPerUnit(width: number, zoom: number) {
 
 function boundedZoom(zoom: number) {
   return Math.max(MIN_ZOOM, Math.min(MAX_ZOOM, zoom));
+}
+
+function cameraAtZoom({ from, anchor, width }: ZoomTransition, zoom: number): Camera {
+  const shift = 1 / pixelsPerUnit(width, from.zoom) - 1 / pixelsPerUnit(width, zoom);
+  return { x: from.x + anchor.x * shift, y: from.y - anchor.y * shift, zoom };
 }
 
 function formatCoordinate(value: number) {
@@ -117,15 +132,22 @@ export function GraphPanel() {
   const [camera, setCamera] = useState<Camera>(DEFAULT_CAMERA);
   const currentCamera = useRef<Camera>(DEFAULT_CAMERA);
   const cameraFrame = useRef<number | undefined>(undefined);
+  const zoomTransition = useRef<ZoomTransition | undefined>(undefined);
+  const motionPreference = useRef<MediaQueryList | undefined>(undefined);
   const [cursor, setCursor] = useState<{ x: number; y: number }>();
   const equations = usePlotEquations();
 
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    let previous: Dimensions | undefined;
     function measure() {
       if (!canvas) return;
-      setDimensions({ width: canvas.clientWidth, height: canvas.clientHeight });
+      const size = { width: canvas.clientWidth, height: canvas.clientHeight };
+      if (size.width === previous?.width && size.height === previous.height) return;
+      previous = size;
+      zoomTransition.current = undefined;
+      setDimensions(size);
     }
     measure();
     const observer = new ResizeObserver(measure);
@@ -133,27 +155,63 @@ export function GraphPanel() {
     return () => observer.disconnect();
   }, []);
 
-  useEffect(() => () => {
-    if (cameraFrame.current !== undefined) cancelAnimationFrame(cameraFrame.current);
-    cameraFrame.current = undefined;
+  const scheduleCameraFrame = useCallback(function scheduleCameraFrame() {
+    if (cameraFrame.current !== undefined) return;
+    cameraFrame.current = requestAnimationFrame((time) => {
+      cameraFrame.current = undefined;
+      const transition = zoomTransition.current;
+      if (transition) {
+        const { from, toZoom, startTime, duration } = transition;
+        const progress = Math.max(0, Math.min(1, (time - startTime) / duration));
+        const eased = 1 - (1 - progress) ** 3;
+        const zoom = progress === 1 ? toZoom : from.zoom * (toZoom / from.zoom) ** eased;
+        currentCamera.current = cameraAtZoom(transition, zoom);
+        if (progress === 1) zoomTransition.current = undefined;
+      }
+      setCamera(currentCamera.current);
+      if (zoomTransition.current) scheduleCameraFrame();
+    });
   }, []);
 
   const updateCamera = useCallback((update: (value: Camera) => Camera) => {
+    zoomTransition.current = undefined;
     currentCamera.current = update(currentCamera.current);
-    if (cameraFrame.current !== undefined) return;
-    cameraFrame.current = requestAnimationFrame(() => {
-      cameraFrame.current = undefined;
-      setCamera(currentCamera.current);
-    });
-  }, []);
+    scheduleCameraFrame();
+  }, [scheduleCameraFrame]);
 
-  const zoomAt = useCallback((factor: number, offsetX = 0, offsetY = 0) => {
-    updateCamera((previous) => {
-      const zoom = boundedZoom(previous.zoom * factor);
-      const shift = 1 / pixelsPerUnit(dimensions.width, previous.zoom) - 1 / pixelsPerUnit(dimensions.width, zoom);
-      return { x: previous.x + offsetX * shift, y: previous.y - offsetY * shift, zoom };
-    });
-  }, [dimensions.width, updateCamera]);
+  useEffect(() => {
+    const preference = window.matchMedia("(prefers-reduced-motion: reduce)");
+    motionPreference.current = preference;
+    function handlePreferenceChange() {
+      const transition = zoomTransition.current;
+      if (preference.matches && transition) {
+        updateCamera(() => cameraAtZoom(transition, transition.toZoom));
+      }
+    }
+    preference.addEventListener("change", handlePreferenceChange);
+    return () => {
+      preference.removeEventListener("change", handlePreferenceChange);
+      if (cameraFrame.current !== undefined) cancelAnimationFrame(cameraFrame.current);
+      cameraFrame.current = undefined;
+      zoomTransition.current = undefined;
+    };
+  }, [updateCamera]);
+
+  const zoomAt = useCallback((factor: number, anchor = { x: 0, y: 0 }, duration = STEP_ZOOM_DURATION) => {
+    if (!dimensions.width) return;
+    const from = currentCamera.current;
+    const previousTarget = zoomTransition.current?.toZoom ?? from.zoom;
+    const toZoom = boundedZoom(previousTarget * factor);
+    if (toZoom === previousTarget) return;
+
+    const transition = { from, toZoom, anchor, width: dimensions.width, startTime: performance.now(), duration };
+    if (motionPreference.current?.matches || toZoom === from.zoom) {
+      updateCamera(() => cameraAtZoom(transition, toZoom));
+      return;
+    }
+    zoomTransition.current = transition;
+    scheduleCameraFrame();
+  }, [dimensions.width, scheduleCameraFrame, updateCamera]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -163,7 +221,10 @@ export function GraphPanel() {
       event.preventDefault();
       const rect = canvas.getBoundingClientRect();
       const multiplier = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1;
-      zoomAt(Math.exp(-event.deltaY * multiplier * 0.0017), event.clientX - rect.left - rect.width / 2, event.clientY - rect.top - rect.height / 2);
+      zoomAt(Math.exp(-event.deltaY * multiplier * 0.0017), {
+        x: event.clientX - rect.left - rect.width / 2,
+        y: event.clientY - rect.top - rect.height / 2,
+      }, WHEEL_ZOOM_DURATION);
     }
     canvas.addEventListener("wheel", wheel, { passive: false });
     return () => canvas.removeEventListener("wheel", wheel);
@@ -171,7 +232,7 @@ export function GraphPanel() {
 
   useGesture({
     onDrag: ({ delta: [dx, dy], pinching, canceled }) => {
-      if (pinching || canceled) return;
+      if (pinching || canceled || !dimensions.width || (dx === 0 && dy === 0)) return;
       updateCamera((previous) => {
         const scale = pixelsPerUnit(dimensions.width, previous.zoom);
         return { ...previous, x: previous.x - dx / scale, y: previous.y + dy / scale };
@@ -179,7 +240,7 @@ export function GraphPanel() {
     },
     onPinch: ({ first, origin, movement: [factor], memo }) => {
       const canvas = canvasRef.current;
-      if (!canvas) return;
+      if (!canvas || !dimensions.width) return;
       const rect = canvas.getBoundingClientRect();
       const x = origin[0] - rect.left - rect.width / 2;
       const y = origin[1] - rect.top - rect.height / 2;
@@ -194,7 +255,7 @@ export function GraphPanel() {
   }, { target: canvasRef, drag: { pointer: { keys: false }, filterTaps: true }, pinch: { pinchOnWheel: false } });
 
   function handleKeys(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) return;
+    if (!dimensions.width || event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) return;
     const directions: Record<string, [number, number]> = {
       ArrowUp: [0, 1], ArrowDown: [0, -1], ArrowLeft: [-1, 0], ArrowRight: [1, 0],
     };
